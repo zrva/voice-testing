@@ -8,17 +8,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.util.Locale
@@ -26,48 +30,85 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private var recognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var statusView: TextView
     private lateinit var transcriptView: TextView
     private lateinit var retryButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildMinimalUi()
+        buildBottomSheetUi()
         ensurePermissionsAndListen()
     }
 
-    private fun buildMinimalUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#111317"))
-            setPadding(64, 64, 64, 64)
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        mainHandler.removeCallbacksAndMessages(null)
+        ensurePermissionsAndListen()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun buildBottomSheetUi() {
+        val root = FrameLayout(this).apply {
+            setOnClickListener { finish() }
         }
+
+        val sheetBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#181B22"))
+            val r = dp(24).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = sheetBg
+            setPadding(dp(24), dp(14), dp(24), dp(32))
+            isClickable = true
+        }
+
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#444A58"))
+                cornerRadius = dp(4).toFloat()
+            }
+        }
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+            bottomMargin = dp(18)
+        })
 
         statusView = TextView(this).apply {
             text = "Listening..."
-            textSize = 24f
+            textSize = 18f
             setTextColor(Color.parseColor("#4FC3F7"))
             gravity = Gravity.CENTER
         }
 
         transcriptView = TextView(this).apply {
             text = "Say an alarm or reminder"
-            textSize = 18f
+            textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 32, 0, 48)
+            setPadding(0, dp(12), 0, dp(16))
         }
 
         retryButton = Button(this).apply {
-            text = "Tap to Listen Again"
-            visibility = Button.GONE
+            text = "Tap to Retry"
+            visibility = View.GONE
             setOnClickListener { startListening() }
         }
 
-        root.addView(statusView)
-        root.addView(transcriptView)
-        root.addView(retryButton)
+        sheet.addView(statusView)
+        sheet.addView(transcriptView)
+        sheet.addView(retryButton)
+
+        val params = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        )
+        root.addView(sheet, params)
         setContentView(root)
     }
 
@@ -104,13 +145,13 @@ class MainActivity : Activity() {
         ) {
             startListening()
         } else {
-            statusView.text = "Mic permission required"
-            retryButton.visibility = Button.VISIBLE
+            showError("Mic permission required")
         }
     }
 
     private fun startListening() {
-        retryButton.visibility = Button.GONE
+        retryButton.visibility = View.GONE
+        statusView.setTextColor(Color.parseColor("#4FC3F7"))
         statusView.text = "Listening (Offline)..."
         transcriptView.text = ""
 
@@ -132,8 +173,7 @@ class MainActivity : Activity() {
                 statusView.text = "Processing..."
             }
             override fun onError(error: Int) {
-                statusView.text = "Didn't catch that (code $error)"
-                retryButton.visibility = Button.VISIBLE
+                showError("Didn't catch that (code $error)")
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults
@@ -150,8 +190,7 @@ class MainActivity : Activity() {
                     ?.firstOrNull()
                     ?.trim()
                 if (spoken.isNullOrEmpty()) {
-                    statusView.text = "No speech detected"
-                    retryButton.visibility = Button.VISIBLE
+                    showError("No speech detected")
                     return
                 }
                 transcriptView.text = spoken
@@ -182,11 +221,10 @@ class MainActivity : Activity() {
                 try {
                     startActivity(alarmIntent)
                     val timeStr = String.format(Locale.getDefault(), "%02d:%02d", cmd.hour24, cmd.minute)
-                    Toast.makeText(this, "Alarm set: $timeStr", Toast.LENGTH_SHORT).show()
-                    finish()
+                    val detail = if (cmd.label.isNotBlank()) "$timeStr · ${cmd.label}" else timeStr
+                    showSuccessAndClose("✓ Alarm set", detail)
                 } catch (e: Exception) {
-                    statusView.text = "No Clock app found"
-                    retryButton.visibility = Button.VISIBLE
+                    showError("No Clock app found")
                 }
             }
 
@@ -217,18 +255,31 @@ class MainActivity : Activity() {
                     )
                 }
                 val timeStr = String.format(Locale.getDefault(), "%02d:%02d", cmd.hour24, cmd.minute)
-                Toast.makeText(this, "Reminder ($timeStr): ${cmd.message}", Toast.LENGTH_LONG).show()
-                finish()
+                showSuccessAndClose("✓ Reminder set · $timeStr", cmd.message)
             }
 
             is ParsedCommand.Unknown -> {
-                statusView.text = "No time found"
-                retryButton.visibility = Button.VISIBLE
+                showError("Couldn't find a time")
             }
         }
     }
 
+    private fun showSuccessAndClose(headline: String, detail: String) {
+        statusView.setTextColor(Color.parseColor("#66BB6A"))
+        statusView.text = headline
+        transcriptView.text = detail
+        retryButton.visibility = View.GONE
+        mainHandler.postDelayed({ finish() }, 1300)
+    }
+
+    private fun showError(msg: String) {
+        statusView.setTextColor(Color.parseColor("#EF5350"))
+        statusView.text = msg
+        retryButton.visibility = View.VISIBLE
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
         super.onDestroy()

@@ -47,7 +47,6 @@ object CommandParser {
         val isAlarm = ALARM_REGEX.containsMatchIn(normalized)
         val isTomorrow = TOMORROW_REGEX.containsMatchIn(normalized)
 
-        // 1. Relative time ("in 20 minutes", "in 1 hour 30 minutes", "in half an hour")
         val relResult = extractRelativeMinutes(normalized)
         if (relResult != null) {
             val (minutesToAdd, matchedSpan) = relResult
@@ -61,7 +60,6 @@ object CommandParser {
             }
         }
 
-        // 2. Clock time ("6:45", "7 am", "at 8", "quarter to 7" -> "6:45")
         val clockMatch = findBestClockMatch(normalized) ?: return ParsedCommand.Unknown(rawInput)
         val rawHour = clockMatch.groupValues[1].toIntOrNull() ?: return ParsedCommand.Unknown(rawInput)
         val rawMin = clockMatch.groupValues[2].toIntOrNull() ?: 0

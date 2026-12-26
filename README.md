@@ -1,11 +1,16 @@
 # VoiceQuick (Offline Alarm & Reminder)
 
-Minimal offline Android voice app for **alarms** and **reminders** using Android's built-in on-device `SpeechRecognizer` (no LLM, no bundled speech models).
+Minimal offline Android voice overlay for **alarms** and **reminders** using Android's built-in on-device `SpeechRecognizer` (zero LLM, zero bundled models, zero extra UI libraries).
 
-## Build the APK on GitHub (No Android Studio Needed)
-1. Create a new GitHub repository and upload all files from this folder (make sure the hidden `.github` folder is included).
-2. Open the **Actions** tab in your repo — **Build Debug APK** runs automatically (~2 min).
-3. Open the completed run, download **`voicequick-debug-apk`**, unzip it, and install `app-debug.apk` on your Android phone.
+## 1. Build the APK on GitHub (No Android Studio Needed)
+1. Create a new GitHub repository and upload all files from this folder (include the hidden `.github` folder).
+2. Open the **Actions** tab — **Build Debug APK** runs automatically (~2 min).
+3. Download **`voicequick-debug-apk`** from the finished run, unzip it, and install `app-debug.apk`.
+
+## 2. Enable Long-Press Power Button (Like Gemini)
+1. Open the app once to grant Microphone & Notification permissions.
+2. Go to **Settings → Apps → Default apps → Digital assistant app** and select **VoiceQuick**.
+3. Long-press your power button from any screen, speak your command, see the confirmation card, and it auto-closes.
 
 ## Example Commands
 - **Alarms:** "set alarm for 6:45", "wake me up at 7 am", "alarm at quarter to 8", "alarm in 20 minutes"
