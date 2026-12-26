@@ -31,6 +31,8 @@ class MainActivity : Activity() {
 
     private var recognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingAutoStart = false
+    private var startupRetryUsed = false
     private lateinit var statusView: TextView
     private lateinit var transcriptView: TextView
     private lateinit var retryButton: Button
@@ -38,13 +40,31 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildBottomSheetUi()
-        ensurePermissionsAndListen()
+        scheduleListenWhenFocused()
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         mainHandler.removeCallbacksAndMessages(null)
-        ensurePermissionsAndListen()
+        scheduleListenWhenFocused()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pendingAutoStart) {
+            pendingAutoStart = false
+            mainHandler.postDelayed({ ensurePermissionsAndListen() }, 150)
+        }
+    }
+
+    private fun scheduleListenWhenFocused() {
+        startupRetryUsed = false
+        if (hasWindowFocus()) {
+            pendingAutoStart = false
+            mainHandler.postDelayed({ ensurePermissionsAndListen() }, 150)
+        } else {
+            pendingAutoStart = true
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -173,6 +193,15 @@ class MainActivity : Activity() {
                 statusView.text = "Processing..."
             }
             override fun onError(error: Int) {
+                val isTransient = error == SpeechRecognizer.ERROR_AUDIO ||
+                    error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                if (isTransient && !startupRetryUsed) {
+                    startupRetryUsed = true
+                    statusView.text = "Listening (Offline)..."
+                    mainHandler.postDelayed({ startListening() }, 250)
+                    return
+                }
                 showError("Didn't catch that (code $error)")
             }
             override fun onPartialResults(partialResults: Bundle?) {

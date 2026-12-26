@@ -29,7 +29,7 @@ Most offline voice assistants bundle gigabytes of LLM/Whisper weights, drain bat
 
 ## Setup & Usage
 
-1. **Install the APK** from the [Releases](../../releases) page (requires **Android 12+** with an offline speech pack downloaded under *Settings → Languages & input → Google Voice Typing → Offline speech recognition*).
+1. **Install the APK** from the **Releases** section on the right sidebar (requires **Android 12+** with an offline speech pack downloaded under *Settings → Languages & input → Google Voice Typing → Offline speech recognition*).
 2. **Open VoiceQuick once** to grant Microphone and Notification permissions.
 3. **Bind to Long-Press Power Button (Optional):** Go to **Settings → Apps → Default apps → Digital assistant app** and select **VoiceQuick**.
 
