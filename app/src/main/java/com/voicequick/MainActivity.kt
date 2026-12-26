@@ -156,11 +156,11 @@ class MainActivity : Activity() {
         transcriptView.text = ""
 
         recognizer?.destroy()
-        recognizer = if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(this)
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            showError("Offline speech engine unavailable")
+            return
         }
+        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
 
         recognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
