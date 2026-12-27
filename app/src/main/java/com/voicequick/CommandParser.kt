@@ -1,28 +1,34 @@
 package com.voicequick
 
+import java.time.Duration
 import java.time.LocalDateTime
-import java.time.ZoneId
 
 sealed class ParsedCommand {
     data class Alarm(val hour24: Int, val minute: Int, val label: String) : ParsedCommand()
-    data class Reminder(val triggerAtMillis: Long, val hour24: Int, val minute: Int, val message: String) : ParsedCommand()
+    data class Timer(val seconds: Int, val label: String) : ParsedCommand()
+    data class Reminder(val secondsFromNow: Int, val hour24: Int, val minute: Int, val message: String) : ParsedCommand()
+    data class TooFar(val raw: String) : ParsedCommand()
     data class Unknown(val raw: String) : ParsedCommand()
 }
 
 object CommandParser {
 
+    private const val MAX_TIMER_SECONDS = 86_400 // 24 hours (system Clock timer limit)
+
     private val ALARM_REGEX = Regex("\\b(alarm|wake me|wake up)\\b", RegexOption.IGNORE_CASE)
+    private val TIMER_REGEX = Regex("\\b(timer|countdown)\\b", RegexOption.IGNORE_CASE)
+    private val REMIND_REGEX = Regex("\\b(remind|reminder|remember)\\b", RegexOption.IGNORE_CASE)
 
     private val HALF_PAST_REGEX = Regex("\\bhalf past\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
     private val QUARTER_TO_REGEX = Regex("\\bquarter to\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
     private val QUARTER_PAST_REGEX = Regex("\\bquarter past\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
 
-    private val RELATIVE_REGEX = Regex(
-        "\\b(?:in|after)\\s+(?:(\\d+|an?|one)\\s*(?:hours?|hrs?)\\s*(?:and\\s*)?)?(?:(\\d+|an?|one)\\s*(?:minutes?|mins?))?\\b",
+    private val HALF_HOUR_REGEX = Regex("\\b(?:(?:in|after|for)\\s+)?half\\s+an?\\s+hour\\b", RegexOption.IGNORE_CASE)
+    private val HOUR_HALF_REGEX = Regex("\\b(?:(?:in|after|for)\\s+)?(?:an?|1)\\s+hour\\s+and\\s+a\\s+half\\b", RegexOption.IGNORE_CASE)
+    private val DURATION_REGEX = Regex(
+        "\\b(?:(?:in|after|for)\\s+)?(?:(\\d+|an?)\\s*(?:hours?|hrs?)\\s*(?:and\\s*)?)?(?:(\\d+|an?)\\s*(?:minutes?|mins?)\\s*(?:and\\s*)?)?(?:(\\d+|an?)\\s*(?:seconds?|secs?))?\\b",
         RegexOption.IGNORE_CASE
     )
-    private val HALF_HOUR_REGEX = Regex("\\b(?:in|after)\\s+half\\s+an?\\s+hour\\b", RegexOption.IGNORE_CASE)
-    private val HOUR_HALF_REGEX = Regex("\\b(?:in|after)\\s+(?:an?|one)\\s+hour\\s+and\\s+a\\s+half\\b", RegexOption.IGNORE_CASE)
 
     private val CLOCK_REGEX = Regex(
         "\\b(?:at\\s+|for\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?\\b",
@@ -35,31 +41,56 @@ object CommandParser {
     private val EVENING_NIGHT_REGEX = Regex("\\b(?:in the\\s+|at\\s+)?(evening|night|afternoon)\\b", RegexOption.IGNORE_CASE)
 
     private val TRIGGER_WORDS_REGEX = Regex(
-        "\\b(set\\s+an?\\s+alarm|set\\s+alarm|alarm|wake\\s+me\\s+up|wake\\s+me|remind\\s+me|set\\s+a\\s+reminder|reminder|remind|remember)\\b",
+        "\\b(set\\s+an?\\s+alarm|set\\s+alarm|alarm|wake\\s+me\\s+up|wake\\s+me|set\\s+a\\s+timer|set\\s+timer|timer|countdown|remind\\s+me|set\\s+a\\s+reminder|reminder|remind|remember)\\b",
         RegexOption.IGNORE_CASE
     )
     private val MULTI_SPACE_REGEX = Regex("\\s+")
-    private val LEADING_PREP_REGEX = Regex("^(to|for|at|on|about|that)\\s+", RegexOption.IGNORE_CASE)
-    private val TRAILING_PREP_REGEX = Regex("\\s+(to|for|at|on)$", RegexOption.IGNORE_CASE)
+    private val LEADING_PREP_REGEX = Regex("^(to|for|at|on|about|that|a|an)\\s+", RegexOption.IGNORE_CASE)
+    private val TRAILING_PREP_REGEX = Regex("\\s+(to|for|at|on|a|an)$", RegexOption.IGNORE_CASE)
+
+    private val NUMBER_WORDS = mapOf(
+        "one" to "1", "two" to "2", "three" to "3", "four" to "4", "five" to "5",
+        "six" to "6", "seven" to "7", "eight" to "8", "nine" to "9", "ten" to "10",
+        "eleven" to "11", "twelve" to "12", "fifteen" to "15", "twenty" to "20",
+        "thirty" to "30", "forty" to "40", "forty five" to "45", "forty-five" to "45"
+    )
+    private val NUMBER_WORD_REGEX = Regex(
+        "\\b(forty[\\s-]five|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty)\\b",
+        RegexOption.IGNORE_CASE
+    )
 
     fun parse(rawInput: String, now: LocalDateTime = LocalDateTime.now()): ParsedCommand {
         val normalized = normalize(rawInput)
         val isAlarm = ALARM_REGEX.containsMatchIn(normalized)
+        val isTimer = TIMER_REGEX.containsMatchIn(normalized)
+        val isRemind = REMIND_REGEX.containsMatchIn(normalized)
         val isTomorrow = TOMORROW_REGEX.containsMatchIn(normalized)
 
-        val relResult = extractRelativeMinutes(normalized)
-        if (relResult != null) {
-            val (minutesToAdd, matchedSpan) = relResult
-            val target = now.plusMinutes(minutesToAdd.toLong())
-            val cleaned = cleanLabel(normalized, matchedSpan, isAlarm)
-            return if (isAlarm) {
-                ParsedCommand.Alarm(target.hour, target.minute, cleaned)
-            } else {
-                val millis = target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                ParsedCommand.Reminder(millis, target.hour, target.minute, cleaned.ifBlank { "Reminder" })
+        // 1. Duration ("15 minutes", "90 seconds", "in 1 hour 30 minutes", "half an hour")
+        val durResult = extractDurationSeconds(normalized)
+        if (durResult != null) {
+            val (seconds, matchedSpan) = durResult
+            val cleaned = cleanLabel(normalized, matchedSpan)
+            return when {
+                isAlarm -> {
+                    val target = now.plusSeconds(seconds.toLong())
+                    ParsedCommand.Alarm(target.hour, target.minute, cleaned)
+                }
+                isTimer || (!isRemind && cleaned.isBlank()) -> {
+                    if (seconds > MAX_TIMER_SECONDS) ParsedCommand.TooFar(rawInput)
+                    else ParsedCommand.Timer(seconds, cleaned)
+                }
+                else -> {
+                    if (seconds > MAX_TIMER_SECONDS) ParsedCommand.TooFar(rawInput)
+                    else {
+                        val target = now.plusSeconds(seconds.toLong())
+                        ParsedCommand.Reminder(seconds, target.hour, target.minute, cleaned.ifBlank { "Reminder" })
+                    }
+                }
             }
         }
 
+        // 2. Clock time ("6:45", "7 am", "at 8", "quarter to 7" -> "6:45")
         val clockMatch = findBestClockMatch(normalized) ?: return ParsedCommand.Unknown(rawInput)
         val rawHour = clockMatch.groupValues[1].toIntOrNull() ?: return ParsedCommand.Unknown(rawInput)
         val rawMin = clockMatch.groupValues[2].toIntOrNull() ?: 0
@@ -84,17 +115,27 @@ object CommandParser {
             target = target.plusDays(1)
         }
 
-        val cleaned = cleanLabel(normalized, clockMatch.range, isAlarm)
-        return if (isAlarm) {
-            ParsedCommand.Alarm(target.hour, target.minute, cleaned)
+        val cleaned = cleanLabel(normalized, clockMatch.range)
+        if (isAlarm) {
+            return ParsedCommand.Alarm(target.hour, target.minute, cleaned)
+        }
+
+        val diffSeconds = Duration.between(now, target).seconds
+        if (diffSeconds <= 0) return ParsedCommand.Unknown(rawInput)
+        if (diffSeconds > MAX_TIMER_SECONDS) return ParsedCommand.TooFar(rawInput)
+
+        return if (isTimer && !isRemind) {
+            ParsedCommand.Timer(diffSeconds.toInt(), cleaned)
         } else {
-            val millis = target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            ParsedCommand.Reminder(millis, target.hour, target.minute, cleaned.ifBlank { "Reminder" })
+            ParsedCommand.Reminder(diffSeconds.toInt(), target.hour, target.minute, cleaned.ifBlank { "Reminder" })
         }
     }
 
     private fun normalize(text: String): String {
         var s = text.trim()
+        s = NUMBER_WORD_REGEX.replace(s) { m ->
+            NUMBER_WORDS[m.value.lowercase().replace("-", " ")] ?: m.value
+        }
         s = HALF_PAST_REGEX.replace(s) { m -> "${m.groupValues[1]}:30" }
         s = QUARTER_PAST_REGEX.replace(s) { m -> "${m.groupValues[1]}:15" }
         s = QUARTER_TO_REGEX.replace(s) { m ->
@@ -105,25 +146,28 @@ object CommandParser {
         return s
     }
 
-    private fun extractRelativeMinutes(text: String): Pair<Int, IntRange>? {
-        HOUR_HALF_REGEX.find(text)?.let { return 90 to it.range }
-        HALF_HOUR_REGEX.find(text)?.let { return 30 to it.range }
+    private fun extractDurationSeconds(text: String): Pair<Int, IntRange>? {
+        HOUR_HALF_REGEX.find(text)?.let { return 5400 to it.range }
+        HALF_HOUR_REGEX.find(text)?.let { return 1800 to it.range }
 
-        val m = RELATIVE_REGEX.find(text) ?: return null
-        val hrStr = m.groupValues[1].lowercase()
-        val minStr = m.groupValues[2].lowercase()
-        if (hrStr.isEmpty() && minStr.isEmpty()) return null
+        for (m in DURATION_REGEX.findAll(text)) {
+            val hrStr = m.groupValues[1].lowercase()
+            val minStr = m.groupValues[2].lowercase()
+            val secStr = m.groupValues[3].lowercase()
+            if (hrStr.isEmpty() && minStr.isEmpty() && secStr.isEmpty()) continue
 
-        val hrs = parseSmallNum(hrStr)
-        val mins = parseSmallNum(minStr)
-        val total = hrs * 60 + mins
-        if (total <= 0) return null
-        return total to m.range
+            val hrs = parseUnitNum(hrStr)
+            val mins = parseUnitNum(minStr)
+            val secs = parseUnitNum(secStr)
+            val total = hrs * 3600 + mins * 60 + secs
+            if (total > 0) return total to m.range
+        }
+        return null
     }
 
-    private fun parseSmallNum(token: String): Int = when (token) {
+    private fun parseUnitNum(token: String): Int = when (token) {
         "" -> 0
-        "a", "an", "one" -> 1
+        "a", "an" -> 1
         else -> token.toIntOrNull() ?: 0
     }
 
@@ -168,7 +212,7 @@ object CommandParser {
         }
     }
 
-    private fun cleanLabel(text: String, timeRange: IntRange, isAlarm: Boolean): String {
+    private fun cleanLabel(text: String, timeRange: IntRange): String {
         var s = text.removeRange(timeRange)
         s = TOMORROW_REGEX.replace(s, "")
         s = TODAY_REGEX.replace(s, "")
@@ -179,6 +223,6 @@ object CommandParser {
         s = LEADING_PREP_REGEX.replace(s, "")
         s = TRAILING_PREP_REGEX.replace(s, "")
         s = s.trim(' ', '.', ',', '-', ':')
-        return if (s.isNotEmpty()) s.replaceFirstChar { it.uppercase() } else if (isAlarm) "" else "Reminder"
+        return if (s.isNotEmpty()) s.replaceFirstChar { it.uppercase() } else ""
     }
 }

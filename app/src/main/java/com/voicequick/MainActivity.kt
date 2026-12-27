@@ -2,14 +2,10 @@ package com.voicequick
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,8 +19,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import java.util.Locale
 
 class MainActivity : Activity() {
@@ -53,7 +47,7 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && pendingAutoStart) {
             pendingAutoStart = false
-            mainHandler.postDelayed({ ensurePermissionsAndListen() }, 150)
+            mainHandler.postDelayed({ ensurePermissionAndListen() }, 150)
         }
     }
 
@@ -61,7 +55,7 @@ class MainActivity : Activity() {
         startupRetryUsed = false
         if (hasWindowFocus()) {
             pendingAutoStart = false
-            mainHandler.postDelayed({ ensurePermissionsAndListen() }, 150)
+            mainHandler.postDelayed({ ensurePermissionAndListen() }, 150)
         } else {
             pendingAutoStart = true
         }
@@ -106,7 +100,7 @@ class MainActivity : Activity() {
         }
 
         transcriptView = TextView(this).apply {
-            text = "Say an alarm or reminder"
+            text = "Say an alarm, timer, or reminder"
             textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -132,22 +126,9 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun ensurePermissionsAndListen() {
-        val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.RECORD_AUDIO)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), REQ_PERMS)
+    private fun ensurePermissionAndListen() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
         } else {
             startListening()
         }
@@ -159,9 +140,8 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_PERMS &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            == PackageManager.PERMISSION_GRANTED
+        if (requestCode == REQ_MIC &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) {
             startListening()
         } else {
@@ -247,50 +227,69 @@ class MainActivity : Activity() {
                     }
                     putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 }
-                try {
-                    startActivity(alarmIntent)
-                    val timeStr = String.format(Locale.getDefault(), "%02d:%02d", cmd.hour24, cmd.minute)
-                    val detail = if (cmd.label.isNotBlank()) "$timeStr · ${cmd.label}" else timeStr
-                    showSuccessAndClose("✓ Alarm set", detail)
-                } catch (e: Exception) {
-                    showError("No Clock app found")
+                launchClockIntent(
+                    intent = alarmIntent,
+                    headline = "✓ Alarm set",
+                    detail = formatAlarmDetail(cmd.hour24, cmd.minute, cmd.label)
+                )
+            }
+
+            is ParsedCommand.Timer -> {
+                val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, cmd.seconds)
+                    if (cmd.label.isNotBlank()) {
+                        putExtra(AlarmClock.EXTRA_MESSAGE, cmd.label)
+                    }
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 }
+                val durStr = formatDuration(cmd.seconds)
+                val detail = if (cmd.label.isNotBlank()) "$durStr · ${cmd.label}" else durStr
+                launchClockIntent(timerIntent, "✓ Timer set", detail)
             }
 
             is ParsedCommand.Reminder -> {
-                val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val reqId = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
-                val receiverIntent = Intent(this, ReminderReceiver::class.java).apply {
-                    putExtra(ReminderReceiver.EXTRA_MESSAGE, cmd.message)
-                    putExtra(ReminderReceiver.EXTRA_ID, reqId)
-                }
-                val pending = PendingIntent.getBroadcast(
-                    this,
-                    reqId,
-                    receiverIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        cmd.triggerAtMillis,
-                        pending
-                    )
-                } else {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        cmd.triggerAtMillis,
-                        pending
-                    )
+                val timerIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, cmd.secondsFromNow)
+                    putExtra(AlarmClock.EXTRA_MESSAGE, "Reminder: ${cmd.message}")
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 }
                 val timeStr = String.format(Locale.getDefault(), "%02d:%02d", cmd.hour24, cmd.minute)
-                showSuccessAndClose("✓ Reminder set · $timeStr", cmd.message)
+                launchClockIntent(timerIntent, "✓ Reminder · $timeStr", cmd.message)
+            }
+
+            is ParsedCommand.TooFar -> {
+                showError("Must be within 24 hours")
             }
 
             is ParsedCommand.Unknown -> {
                 showError("Couldn't find a time")
             }
         }
+    }
+
+    private fun launchClockIntent(intent: Intent, headline: String, detail: String) {
+        try {
+            startActivity(intent)
+            showSuccessAndClose(headline, detail)
+        } catch (e: Exception) {
+            showError("No Clock app found")
+        }
+    }
+
+    private fun formatAlarmDetail(hour24: Int, minute: Int, label: String): String {
+        val timeStr = String.format(Locale.getDefault(), "%02d:%02d", hour24, minute)
+        return if (label.isNotBlank()) "$timeStr · $label" else timeStr
+    }
+
+    private fun formatDuration(totalSeconds: Int): String {
+        val h = totalSeconds / 3600
+        val m = (totalSeconds % 3600) / 60
+        val s = totalSeconds % 60
+        return buildList {
+            if (h > 0) add("${h}h")
+            if (m > 0) add("${m}m")
+            if (s > 0) add("${s}s")
+        }.joinToString(" ")
     }
 
     private fun showSuccessAndClose(headline: String, detail: String) {
@@ -307,6 +306,16 @@ class MainActivity : Activity() {
         retryButton.visibility = View.VISIBLE
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            mainHandler.removeCallbacksAndMessages(null)
+            recognizer?.destroy()
+            recognizer = null
+            if (!isFinishing) finish()
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
@@ -315,6 +324,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQ_PERMS = 101
+        private const val REQ_MIC = 101
     }
 }

@@ -11,13 +11,15 @@ android {
         applicationId = "com.voicequick"
         minSdk = 31
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 6
+        versionName = "1.3"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -33,8 +35,4 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-}
-
-dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
 }

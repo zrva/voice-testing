@@ -1,1 +1,4 @@
-# Minimal ProGuard rules
+-keep class com.voicequick.MainActivity { *; }
+-keep class com.voicequick.AssistInteractionService { *; }
+-keep class com.voicequick.AssistSessionService { *; }
+-keep class com.voicequick.AssistRecognitionStub { *; }
