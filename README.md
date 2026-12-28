@@ -1,55 +1,61 @@
-<p align="center">
-  <img src="assets/icon.png" width="128" alt="VoiceQuick Icon" />
-</p>
+<p align="center"> <img src="assets/icon.png" width="96" alt="VoiceQuick" /> </p>
 
 <h1 align="center">VoiceQuick</h1>
 
-<p align="center">
-  <strong>Ultra-lightweight, strictly offline Android voice assistant for alarms, timers, and reminders.</strong><br/>
-  Only 2 permissions · Zero external dependencies · No LLMs · No internet permission
-</p>
+<p align="center"> Offline Android voice shortcut for alarms, timers, and reminders.<br/> No internet permission. No external libraries. 3 Kotlin files. </p>
 
----
+<!-- Uncomment after adding your recording to assets/demo.gif <p align="center"> <img src="assets/demo.gif" width="260" alt="VoiceQuick demo in Airplane Mode" /> </p> -->
 
-## Why VoiceQuick?
+## What it does
 
-Most offline voice assistants bundle gigabytes of LLM/Whisper weights and reinvent unreliable background ringers. VoiceQuick delegates directly to Android's native system Clock app:
+VoiceQuick replaces your default digital assistant (long-press power button) with a small bottom sheet that sets alarms, timers, and reminders offline.
 
-- **100% Offline by Design:** Uses Android's built-in on-device `SpeechRecognizer` (`createOnDeviceSpeechRecognizer`) with **zero `INTERNET` permission** and no cloud fallback.
-- **Only 2 Permissions:** `RECORD_AUDIO` and `SET_ALARM`—nothing else.
-- **Tiny Footprint:** Zero third-party libraries (not even AndroidX), R8 code + resource shrinking, and WebP launcher icons.
-- **Instant Overlay UX:** Pops up as a floating bottom sheet over your current app (via long-press power button), streams your speech live, confirms the action, and auto-closes.
-- **System Clock Reliability:** Alarms go to your Clock app's **Alarms** tab; timers and reminders (within 24 hours) go to your Clock app's **Timers** tab—so they ring through Silent/DND and survive reboots without cluttering your wake-up alarms.
+Instead of bundling a 100 MB+ Whisper or Vosk model, it calls Android's built-in on-device speech recognizer (`SpeechRecognizer.createOnDeviceSpeechRecognizer`), parses the text locally in Kotlin, and passes it directly to your system Clock app. That keeps the APK tiny while letting your Clock app handle ringing through DND and reboots.
 
-## Example Voice Commands
+## Commands
 
-| Type | Routed To | Example Phrases |
-| :--- | :--- | :--- |
-| **Alarm** | System Clock Alarm | `"set alarm for 6:45"` · `"wake me up at 7 am"` · `"alarm at quarter to 8"` · `"alarm in 20 minutes"` |
-| **Timer** | System Clock Timer | `"timer 15 minutes"` · `"set a 90 second timer"` · `"5 minute timer for pasta"` |
-| **Reminder** | System Clock Timer (`Reminder: ...`) | `"remind me in 15 minutes to check the stove"` · `"remind me at 6:30 pm to call Rahul"` · `"call mom at 8"` |
-
-## Setup & Usage
-
-1. **Install the APK** from the **Releases** section on the right sidebar (requires **Android 12+** with an offline speech pack downloaded under *Settings → Languages & input → Google Voice Typing → Offline speech recognition*).
-2. **Open VoiceQuick once** to grant Microphone permission.
-3. **Bind to Long-Press Power Button (Optional):** Go to **Settings → Apps → Default apps → Digital assistant app** and select **VoiceQuick**.
-
-## Permissions & Privacy
-
-| Permission | Purpose |
+| Type | Examples |
 | :--- | :--- |
-| `RECORD_AUDIO` | Listen when triggered |
-| `SET_ALARM` | Create alarms and timers in the system Clock app |
+| **Alarm** | `set alarm for 6:45`, `wake me up at 7 am`, `alarm at quarter to 8`, `alarm in 20 minutes` |
+| **Timer** | `timer 15 minutes`, `set a 90 second timer`, `5 minute timer for pasta` |
+| **Reminder** | `remind me in 15 minutes to check the stove`, `remind me at 6:30 pm to call Rahul`, `call mom at 8` |
 
-> **Zero network access:** `android.permission.INTERNET` is intentionally omitted from `AndroidManifest.xml`.
+Alarms go to the Clock app's Alarms tab. Timers and reminders go to the Timers tab (reminders are prefixed with `Reminder:`) so they don't clutter your wake-up alarms.
 
-## Build From Source (No Android Studio Needed)
+## Install
 
-1. Fork or upload this repository to GitHub.
-2. Open the **Actions** tab and wait for **Build Release APK** to finish (~2 minutes).
-3. Download the **`voicequick-release-apk`** artifact and unzip `app-release.apk`.
+Download `app-release.apk` from [Releases](https://www.google.com/search?q=..%2F..%2Freleases), or add this repo URL to [Obtainium](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FImranR98%2FObtainium) for updates.
 
-## Known v1 Limits
+**Setup:**
 
-- Reminders use the system Clock timer under the hood, so reminders must be within **24 hours** (multi-day scheduling planned for a future version).
+1. Make sure an offline speech pack is installed on your phone (*Settings -> System -> Languages -> On-device recognition*, or *Google Voice Typing -> Offline speech recognition*).
+2. Open VoiceQuick once to allow Microphone access.
+3. Optional: set it as your power-button assistant under *Settings -> Apps -> Default apps -> Digital assistant app*.
+
+## Permissions
+
+Check [AndroidManifest.xml](https://www.google.com/search?q=app%2Fsrc%2Fmain%2FAndroidManifest.xml) directly:
+
+* `RECORD_AUDIO` (only active while the overlay is open)
+* `SET_ALARM` (creates alarms and timers in the system Clock app)
+
+`INTERNET` is not requested, `android:allowBackup` is set to `false`, and there are no third-party dependencies (not even AndroidX).
+
+## Limitations
+
+* **Android 12+ (API 31) only**, since `createOnDeviceSpeechRecognizer()` requires API 31.
+* **Needs a system on-device speech provider.** On stock Android this is Google Speech Services running offline. It won't work on de-Googled ROMs unless an on-device `RecognitionService` is installed.
+* **Reminders are limited to 24 hours** because they use system Clock timers under the hood.
+* **No hotword detection.** Trigger it manually via the power button or app icon.
+* **English only** for now.
+* **No chat, web search, or smart home controls.**
+
+## Build from source
+
+Locally:
+
+```bash
+./gradlew assembleRelease --no-daemon
+```
+
+Or fork the repo and run the **Build Release APK** workflow under the **Actions** tab to get `app-release.apk` without installing Android Studio.
