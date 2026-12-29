@@ -11,8 +11,8 @@ android {
         applicationId = "com.voicequick"
         minSdk = 31
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3"
+        versionCode = 8
+        versionName = "2.0.0"
     }
 
     buildTypes {
